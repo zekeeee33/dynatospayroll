@@ -232,6 +232,164 @@ async function deleteEmployee(client: ReturnType<typeof requireSupabase>, employ
   return { id: employeeId, deleted: true }
 }
 
+async function getAttendanceSummary(
+  client: ReturnType<typeof requireSupabase>,
+  url: URL
+) {
+  const records: JsonRecord[] = []
+  for (let offset = 0; ; offset += 1000) {
+    let query = client.from('attendance')
+      .select('status,minutes_late,minutes_undertime,overtime_minutes,employee:employees!inner(company_id)')
+      .order('id')
+      .range(offset, offset + 999)
+    const companyId = url.searchParams.get('company_id')
+    const startDate = url.searchParams.get('start_date')
+    const endDate = url.searchParams.get('end_date')
+    if (companyId) query = query.eq('employee.company_id', Number(companyId))
+    if (startDate) query = query.gte('work_date', startDate)
+    if (endDate) query = query.lte('work_date', endDate)
+    const { data, error } = await query
+    if (error) throwDatabaseError(error)
+    const page = data || []
+    records.push(...page)
+    if (page.length < 1000) break
+  }
+  const present = records.filter(record =>
+    ['Present', 'Late', 'Undertime', 'Overtime'].includes(record.status) ||
+    String(record.status).includes(' / ')
+  )
+  const late = records.filter(record => Number(record.minutes_late || 0) > 0)
+  const overtime = records.filter(record => Number(record.overtime_minutes || 0) > 0)
+  return {
+    total_records: records.length,
+    present: present.length,
+    incomplete: records.filter(record => record.status === 'Incomplete').length,
+    for_review: records.filter(record => record.status === 'For Review').length,
+    late: late.length,
+    overtime: overtime.length,
+    late_minutes: records.reduce((sum, record) => sum + Number(record.minutes_late || 0), 0),
+    undertime_minutes: records.reduce((sum, record) => sum + Number(record.minutes_undertime || 0), 0),
+    overtime_minutes: records.reduce((sum, record) => sum + Number(record.overtime_minutes || 0), 0)
+  }
+}
+
+async function getAttendancePolicy(
+  client: ReturnType<typeof requireSupabase>,
+  companyId: number
+) {
+  const { data, error } = await client.from('attendance_policies')
+    .select('*').eq('company_id', companyId).maybeSingle()
+  if (error) throwDatabaseError(error)
+  if (!data) {
+    return {
+      company_id: companyId,
+      shift_start: null,
+      shift_end: null,
+      break_minutes: 0,
+      grace_minutes: 0,
+      workdays: [],
+      standard_daily_hours: null,
+      overtime_multiplier: null,
+      monthly_working_days: null,
+      configured: false
+    }
+  }
+  const shiftStart = data.shift_start ? String(data.shift_start).slice(0, 5) : null
+  const shiftEnd = data.shift_end ? String(data.shift_end).slice(0, 5) : null
+  return {
+    ...data,
+    shift_start: shiftStart,
+    shift_end: shiftEnd,
+    workdays: data.workdays || [],
+    configured: Boolean(shiftStart && shiftEnd)
+  }
+}
+
+async function listAttendanceImports(client: ReturnType<typeof requireSupabase>) {
+  const { data, error } = await client.from('biometric_imports')
+    .select('id,batch_id,company_id,original_filename,date_start,date_end,status,total_records,matched_count,new_count,imported_count,duplicate_count,rejected_count,review_count,created_at,approved_at,uploaded_by')
+    .order('id', { ascending: false })
+  if (error) throwDatabaseError(error)
+  const imports = data || []
+  const companyIds = [...new Set(imports.map((item: JsonRecord) => item.company_id))]
+  const userIds = [...new Set(imports.map((item: JsonRecord) => item.uploaded_by))]
+  const [companiesResult, profilesResult] = await Promise.all([
+    companyIds.length
+      ? client.from('companies').select('id,name').in('id', companyIds)
+      : Promise.resolve({ data: [], error: null }),
+    userIds.length
+      ? client.from('user_profiles').select('id,name').in('id', userIds)
+      : Promise.resolve({ data: [], error: null })
+  ])
+  if (companiesResult.error) throwDatabaseError(companiesResult.error)
+  if (profilesResult.error) throwDatabaseError(profilesResult.error)
+  const companies = new Map((companiesResult.data || []).map((company: JsonRecord) => [company.id, company.name]))
+  const profiles = new Map((profilesResult.data || []).map((profile: JsonRecord) => [profile.id, profile.name]))
+  return imports.map((item: JsonRecord) => ({
+    ...item,
+    company_name: companies.get(item.company_id) || '',
+    uploaded_by_name: profiles.get(item.uploaded_by) || ''
+  }))
+}
+
+async function getAttendanceImport(
+  client: ReturnType<typeof requireSupabase>,
+  batchId: string
+) {
+  const { data: batch, error: batchError } = await client.from('biometric_imports')
+    .select('*').eq('batch_id', batchId).maybeSingle()
+  if (batchError) throwDatabaseError(batchError)
+  if (!batch) throw new Error('Import batch not found.')
+  const [employeesResult, rowsResult, companyResult] = await Promise.all([
+    client.from('attendance_import_employees').select('*')
+      .eq('import_id', batch.id).order('employee_name'),
+    client.from('attendance_import_rows').select('*')
+      .eq('import_id', batch.id).order('work_date'),
+    client.from('companies').select('name').eq('id', batch.company_id).maybeSingle()
+  ])
+  if (employeesResult.error) throwDatabaseError(employeesResult.error)
+  if (rowsResult.error) throwDatabaseError(rowsResult.error)
+  if (companyResult.error) throwDatabaseError(companyResult.error)
+  const candidates = employeesResult.data || []
+  const employeeIds = [...new Set(candidates.map((item: JsonRecord) => item.employee_id).filter(Boolean))]
+  const employeeResult = employeeIds.length
+    ? await client.from('employees').select('id,attendance_tracked,department_id').in('id', employeeIds)
+    : { data: [], error: null }
+  if (employeeResult.error) throwDatabaseError(employeeResult.error)
+  const departmentIds = [...new Set((employeeResult.data || []).map((item: JsonRecord) => item.department_id).filter(Boolean))]
+  const departmentResult = departmentIds.length
+    ? await client.from('departments').select('id,name').in('id', departmentIds)
+    : { data: [], error: null }
+  if (departmentResult.error) throwDatabaseError(departmentResult.error)
+  const candidatesByKey = new Map(candidates.map((item: JsonRecord) => [item.employee_key, item]))
+  const employeesById = new Map((employeeResult.data || []).map((item: JsonRecord) => [item.id, item]))
+  const departmentsById = new Map((departmentResult.data || []).map((item: JsonRecord) => [item.id, item.name]))
+  const rows = (rowsResult.data || []).map((row: JsonRecord) => {
+    const candidate = candidatesByKey.get(row.employee_key) as JsonRecord | undefined
+    const employee = candidate?.employee_id ? employeesById.get(candidate.employee_id) as JsonRecord | undefined : undefined
+    return {
+      ...row,
+      review_flags: row.review_flags || [],
+      employee_name: candidate?.employee_name || '',
+      biometric_id: candidate?.biometric_id || null,
+      classification: candidate?.classification || '',
+      decision: candidate?.decision || '',
+      employee_id: candidate?.employee_id || null,
+      employee_attendance_tracked: employee?.attendance_tracked ?? null,
+      department_name: employee?.department_id ? departmentsById.get(employee.department_id) || null : null
+    }
+  })
+  const { storage_path, source_sha256, ...publicBatch } = batch
+  return {
+    ...publicBatch,
+    company_name: companyResult.data?.name || '',
+    column_mapping: batch.column_mapping || {},
+    employees: candidates,
+    rows,
+    duplicate_upload: false
+  }
+}
+
 export async function supabaseApi(path: string, options?: ApiOptions) {
   const client = requireSupabase()
   const url = new URL(path, window.location.origin)
@@ -330,6 +488,24 @@ export async function supabaseApi(path: string, options?: ApiOptions) {
       return data
     }
     if (method === 'POST') return createOrganizationUnit(client, resource, parseBody(options))
+  }
+
+  if (resource === 'attendance' && id === 'summary' && segments.length === 2 && method === 'GET') {
+    return getAttendanceSummary(client, url)
+  }
+
+  if (resource === 'attendance' && id === 'policies' && action && method === 'GET') {
+    const companyId = Number(action)
+    if (!Number.isInteger(companyId) || companyId <= 0) throw new Error('Invalid company ID.')
+    return getAttendancePolicy(client, companyId)
+  }
+
+  if (resource === 'attendance' && id === 'imports' && segments.length === 2 && method === 'GET') {
+    return listAttendanceImports(client)
+  }
+
+  if (resource === 'attendance' && id === 'imports' && action && segments.length === 3 && method === 'GET') {
+    return getAttendanceImport(client, action)
   }
 
   throw new Error(`Supabase API route is not implemented: ${method} ${url.pathname}`)

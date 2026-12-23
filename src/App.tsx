@@ -23,7 +23,16 @@ const nav = [
 ] as const
 
 async function api(path:string, options?:RequestInit) {
-  if(/^\/(companies|employees|branches|departments)(\/|\?|$)/.test(path)){
+  const route=path.split('?')[0]
+  const method=(options?.method||'GET').toUpperCase()
+  const supabaseMasterDataRoute=/^\/(companies|employees|branches|departments)(\/|\?|$)/.test(path)
+  const supabaseAttendanceRead=method==='GET'&&(
+    route==='/attendance/imports'||
+    route==='/attendance/summary'||
+    /^\/attendance\/policies\/\d+$/.test(route)||
+    /^\/attendance\/imports\/[^/]+$/.test(route)
+  )
+  if(supabaseMasterDataRoute||supabaseAttendanceRead){
     const {supabaseApi}=await import('./lib/supabase-api')
     return supabaseApi(path,options)
   }
