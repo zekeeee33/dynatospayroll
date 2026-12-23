@@ -33,7 +33,8 @@ Your theme choice is saved in this browser.
 ## Vercel frontend deployment
 
 The Supabase migration is in progress: sign-in and the dashboard use Supabase,
-while company, employee, payroll, and biometric workflows still call FastAPI.
+and company, employee, branch, and department workflows now use Supabase.
+Payroll and biometric workflows still call FastAPI.
 For now, Vercel must have both `VITE_SUPABASE_URL` and
 `VITE_SUPABASE_ANON_KEY` configured, and the FastAPI backend must be deployed
 separately. Set `VITE_API_BASE_URL` to the backend's public origin (for example,

@@ -23,6 +23,10 @@ const nav = [
 ] as const
 
 async function api(path:string, options?:RequestInit) {
+  if(/^\/(companies|employees|branches|departments)(\/|\?|$)/.test(path)){
+    const {supabaseApi}=await import('./lib/supabase-api')
+    return supabaseApi(path,options)
+  }
   const headers=new Headers(options?.headers)
   if(!(options?.body instanceof FormData)) headers.set('Content-Type','application/json')
   const token=localStorage.getItem('access_token')
