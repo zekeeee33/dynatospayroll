@@ -21,3 +21,46 @@ export function requireSupabase() {
   }
   return supabase
 }
+
+const adminRoles = new Set([
+  'Super Administrator',
+  'Administrator',
+  'Payroll Administrator'
+])
+
+export async function getAdminProfile(userId: string) {
+  const { data, error } = await requireSupabase()
+    .from('user_profiles')
+    .select('id,name,email,role,company_id')
+    .eq('id', userId)
+    .maybeSingle()
+
+  if (error) throw new Error(`Could not load your payroll profile: ${error.message}`)
+  if (!data) {
+    throw new Error('Your Supabase account has no payroll profile. Contact your administrator.')
+  }
+  if (!adminRoles.has(data.role)) {
+    throw new Error('Administrator access is required.')
+  }
+  return data
+}
+
+export async function signInAsAdmin(email: string, password: string) {
+  const client = requireSupabase()
+  const { data, error } = await client.auth.signInWithPassword({ email, password })
+  if (error) throw new Error(error.message)
+  if (!data.user) throw new Error('Supabase did not return a signed-in user.')
+
+  try {
+    return await getAdminProfile(data.user.id)
+  } catch (profileError) {
+    const { error: signOutError } = await client.auth.signOut()
+    if (signOutError) {
+      const message = profileError instanceof Error
+        ? profileError.message
+        : 'Could not load your payroll profile.'
+      throw new Error(`${message} Sign-out also failed: ${signOutError.message}`)
+    }
+    throw profileError
+  }
+}

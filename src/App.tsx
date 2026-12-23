@@ -66,13 +66,16 @@ function candidateFormValues(employee:any,defaultCompanyId:string):Record<string
   }
 }
 
-function Login({onLogin}:{onLogin:(u:any,token:string)=>void}) {
+function Login({onLogin,sessionError}:{onLogin:(u:any)=>void;sessionError:string}) {
   const [email,setEmail]=useState('admin@payrollpro.ph')
   const [password,setPassword]=useState('Admin@123')
-  const [error,setError]=useState('')
+  const [error,setError]=useState(sessionError)
   const submit=async(e:React.FormEvent)=>{
     e.preventDefault(); setError('')
-    try { const data=await api('/auth/login',{method:'POST',body:JSON.stringify({email,password})}); onLogin(data.user,data.access_token) }
+    try {
+      const {signInAsAdmin}=await import('./lib/supabase')
+      onLogin(await signInAsAdmin(email,password))
+    }
     catch(err:any){ setError(err.message) }
   }
   return <main className="login-page">
@@ -93,15 +96,53 @@ function Login({onLogin}:{onLogin:(u:any,token:string)=>void}) {
 
 export default function App(){
   const [user,setUser]=useState<any>(null)
+  const [authReady,setAuthReady]=useState(false)
+  const [sessionError,setSessionError]=useState('')
   const [view,setView]=useState<View>('dashboard')
   const [mobileOpen,setMobileOpen]=useState(false)
   const [theme,setTheme]=useState<'light'|'dark'>(()=>localStorage.getItem('payroll-theme')==='dark'?'dark':'light')
   useEffect(()=>{
+    let active=true
+    const restoreSession=async()=>{
+      const {getAdminProfile,supabase}=await import('./lib/supabase')
+      if(!supabase)return
+      const {data,error}=await supabase.auth.getSession()
+      if(error)throw new Error(`Could not restore your Supabase session: ${error.message}`)
+      if(data.session){
+        try {
+          const profile=await getAdminProfile(data.session.user.id)
+          if(active)setUser(profile)
+        } catch(profileError) {
+          const {error:signOutError}=await supabase.auth.signOut()
+          if(signOutError){
+            const message=profileError instanceof Error?profileError.message:'Could not load your payroll profile.'
+            throw new Error(`${message} Sign-out also failed: ${signOutError.message}`)
+          }
+          throw profileError
+        }
+      }
+    }
+    restoreSession()
+      .catch(error=>{if(active)setSessionError(error instanceof Error?error.message:'Could not restore your session.')})
+      .finally(()=>{if(active)setAuthReady(true)})
+    return ()=>{active=false}
+  },[])
+  useEffect(()=>{
     document.documentElement.dataset.theme=theme
     localStorage.setItem('payroll-theme',theme)
   },[theme])
-  const signOut=async()=>{try{await api('/auth/logout',{method:'POST'})}catch(err){window.alert(err instanceof Error?err.message:'Sign-out failed')}finally{localStorage.removeItem('access_token');setUser(null)}}
-  if(!user) return <Login onLogin={(nextUser,token)=>{localStorage.setItem('access_token',token);setUser(nextUser)}}/>
+  const signOut=async()=>{
+    try {
+      const {requireSupabase}=await import('./lib/supabase')
+      const {error}=await requireSupabase().auth.signOut()
+      if(error)throw new Error(error.message)
+      setUser(null)
+    } catch(err) {
+      window.alert(err instanceof Error?err.message:'Sign-out failed')
+    }
+  }
+  if(!authReady) return <main className="login-page"><div className="loading">Checking session...</div></main>
+  if(!user) return <Login onLogin={setUser} sessionError={sessionError}/>
   return <div className="app-shell">
     <aside className={mobileOpen?'sidebar open':'sidebar'}>
       <div className="brand"><div className="brand-mark small">D<span>V</span></div><div><strong>Dynatos Ventures</strong><small>COMPANY INC.</small></div></div>
@@ -135,7 +176,45 @@ function PageHeader({title,subtitle,action}:{title:string;subtitle:string;action
 
 function Dashboard({onNavigate}:{onNavigate:(v:View)=>void}) {
   const [data,setData]=useState<any>(null)
-  useEffect(()=>{api('/dashboard').then(setData)},[])
+  const [error,setError]=useState('')
+  useEffect(()=>{
+    let active=true
+    const load=async()=>{
+      const {requireSupabase}=await import('./lib/supabase')
+      const client=requireSupabase()
+      const [companiesResult,employeesResult,runsResult,activityResult]=await Promise.all([
+        client.from('companies').select('id,name,status'),
+        client.from('employees').select('company_id,monthly_salary,status'),
+        client.from('payroll_runs').select('net_pay,status'),
+        client.from('audit_logs').select('action,affected_record,created_at').order('id',{ascending:false}).limit(8)
+      ])
+      const failure=[companiesResult,employeesResult,runsResult,activityResult].find(result=>result.error)?.error
+      if(failure)throw new Error(`Could not load dashboard: ${failure.message}`)
+      const companies=companiesResult.data||[]
+      const employees=employeesResult.data||[]
+      const runs=runsResult.data||[]
+      const activeCompanies=companies.filter(company=>company.status==='Active')
+      const nextData={
+        companies:activeCompanies.length,
+        employees:employees.filter(employee=>employee.status==='Active').length,
+        monthlyPayroll:runs.reduce((total,run)=>total+Number(run.net_pay||0),0),
+        pendingApprovals:runs.filter(run=>run.status!=='Finalized').length,
+        companySummary:activeCompanies.map(company=>{
+          const companyEmployees=employees.filter(employee=>employee.company_id===company.id)
+          return {
+            name:company.name,
+            employees:companyEmployees.length,
+            monthly_cost:companyEmployees.reduce((total,employee)=>total+Number(employee.monthly_salary||0),0)
+          }
+        }),
+        recentActivity:activityResult.data||[]
+      }
+      if(active)setData(nextData)
+    }
+    load().catch(err=>{if(active)setError(err instanceof Error?err.message:'Could not load dashboard.')})
+    return ()=>{active=false}
+  },[])
+  if(error)return <div className="form-error">{error}</div>
   if(!data) return <div className="loading">Loading dashboard...</div>
   const cards=[
     ['Active Employees',data.employees,'+8 this month','employees'],['Companies',data.companies,'Across 4 branches','companies'],
