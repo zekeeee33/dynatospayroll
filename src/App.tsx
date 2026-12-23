@@ -14,6 +14,8 @@ type PayrollPeriod = {id:number; company_id:number; name:string; start_date:stri
 type PayrollRun = {id:number; period_id:number; company_id:number; employee_no:string; first_name:string; last_name:string; basic_pay?:number; gross_pay:number; total_deductions:number; net_pay:number; status:string; attendance_tracked:boolean; sss?:number; philhealth?:number; pagibig?:number; withholding_tax?:number; loan_deductions?:number; attendance_days?:number; late_minutes?:number; undertime_minutes?:number; overtime_minutes?:number; overtime_pay?:number; attendance_records?:AttendanceRecord[]; company_name?:string; period_name?:string}
 type AttendanceImport = {batch_id:string; company_id:number; company_name:string; original_filename:string; status:string; date_start:string; date_end:string; sheet_name?:string; total_records:number; matched_count:number; new_count:number; imported_count:number; duplicate_count:number; rejected_count:number; review_count:number; created_at:string; employees?:any[]; rows?:any[]; duplicate_upload?:boolean; columns?:string[]; column_mapping?:Record<string,string>; payroll_periods_updated?:number[]}
 
+const apiBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/+$/, '') || ''
+
 const nav = [
   ['dashboard','Dashboard',LayoutDashboard], ['companies','Companies',Building2], ['employees','Employees',Users],
   ['attendance','Biometric Import',CalendarClock], ['payroll','Payroll',WalletCards], ['loans','Loans & Advances',Landmark],
@@ -26,8 +28,8 @@ async function api(path:string, options?:RequestInit) {
   const token=localStorage.getItem('access_token')
   if(token) headers.set('Authorization',`Bearer ${token}`)
   let res:Response
-  try { res=await fetch(`/api${path}`,{...options,headers}) }
-  catch { throw new Error('Cannot reach the payroll API. Check that the backend is running on port 8000.') }
+  try { res=await fetch(`${apiBaseUrl}/api${path}`,{...options,headers}) }
+  catch { throw new Error('Cannot reach the payroll API. Check the API URL and backend availability.') }
   const text=await res.text()
   let data:any=null
   if(text){try{data=JSON.parse(text)}catch{data={detail:text}}}

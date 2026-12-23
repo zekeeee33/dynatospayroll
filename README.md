@@ -30,6 +30,19 @@ The API documentation is available at `http://127.0.0.1:8000/docs`.
 Use the moon/sun button in the top bar to switch between light and dark mode.
 Your theme choice is saved in this browser.
 
+## Vercel frontend deployment
+
+Vercel serves the Vite frontend; its development proxy to FastAPI only works
+locally. Deploy the FastAPI backend separately, then set the Vercel environment
+variable `VITE_API_BASE_URL` to the backend's public origin (for example,
+`https://payroll-api.example.com`, without a trailing slash or `/api`) and
+redeploy the frontend. The frontend will send API requests to that origin.
+
+The backend currently stores data in SQLite and attendance uploads on its local
+filesystem. Host it somewhere with persistent storage, or migrate those workflows
+to a persistent database and file store before using an ephemeral serverless
+backend.
+
 ## Supabase migration (phased)
 
 The direct Supabase migration is being done in phases so the current FastAPI
