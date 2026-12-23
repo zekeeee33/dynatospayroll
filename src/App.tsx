@@ -85,7 +85,6 @@ function Login({onLogin}:{onLogin:(u:any,token:string)=>void}) {
       <label>Password<input value={password} onChange={e=>setPassword(e.target.value)} type="password" required /></label>
       {error && <div className="form-error">{error}</div>}
       <button className="primary-btn" type="submit">Sign in</button>
-      <div className="demo-note"><strong>Demo account</strong><span>admin@payrollpro.ph / Admin@123</span></div>
     </form>
   </main>
 }
