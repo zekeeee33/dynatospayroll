@@ -160,7 +160,7 @@ export default function App(){
         <div className="top-actions"><button className="icon-btn"><Bell size={18}/><i/></button><button className="icon-btn theme-toggle" type="button" aria-label={theme==='dark'?'Switch to light mode':'Switch to dark mode'} aria-pressed={theme==='dark'} title={theme==='dark'?'Switch to light mode':'Switch to dark mode'} onClick={()=>setTheme(current=>current==='dark'?'light':'dark')}>{theme==='dark'?<Sun size={18}/>:<Moon size={18}/>}</button><button className="profile-btn">MS <ChevronDown size={14}/></button></div>
       </header>
       <div className="content">
-        {view==='dashboard'&&<Dashboard onNavigate={setView}/>}
+        {view==='dashboard'&&<Dashboard onNavigate={setView} userName={user.name}/>}
         {view==='companies'&&<Companies />}
         {view==='employees'&&<Employees />}
         {view==='payroll'&&<Payroll />}
@@ -178,7 +178,7 @@ function PageHeader({title,subtitle,action}:{title:string;subtitle:string;action
   return <div className="page-header"><div><p className="eyebrow">PAYROLL MANAGEMENT</p><h1>{title}</h1><p>{subtitle}</p></div>{action}</div>
 }
 
-function Dashboard({onNavigate}:{onNavigate:(v:View)=>void}) {
+function Dashboard({onNavigate,userName}:{onNavigate:(v:View)=>void;userName:string}) {
   const [data,setData]=useState<any>(null)
   const [error,setError]=useState('')
   useEffect(()=>{
@@ -224,8 +224,10 @@ function Dashboard({onNavigate}:{onNavigate:(v:View)=>void}) {
     ['Active Employees',data.employees,'+8 this month','employees'],['Companies',data.companies,'Across 4 branches','companies'],
     ['Monthly Payroll',peso(data.monthlyPayroll),'Current period','payroll'],['Pending Approvals',data.pendingApprovals,'Requires attention','payroll']
   ] as const
+  const hour=new Date().getHours()
+  const greeting=hour<12?'Good morning':hour<18?'Good afternoon':'Good evening'
   return <>
-    <PageHeader title="Good morning, Maria" subtitle="Here is your payroll overview for December 2026." action={<button className="primary-btn" onClick={()=>onNavigate('payroll')}><WalletCards size={17}/> Run payroll</button>}/>
+    <PageHeader title={`${greeting}, ${userName}`} subtitle="Here is your payroll overview for December 2026." action={<button className="primary-btn" onClick={()=>onNavigate('payroll')}><WalletCards size={17}/> Run payroll</button>}/>
     <div className="stats-grid">{cards.map(([title,value,meta,to])=><button className="stat-card" key={title} onClick={()=>onNavigate(to)}>
       <span>{title}</span><strong>{value}</strong><small>{meta}</small>
     </button>)}</div>
